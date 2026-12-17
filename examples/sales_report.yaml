@@ -1,0 +1,35 @@
+name: sales_report
+version: "1.0"
+entry: query_sales
+allowed_tools:
+  - sql_query
+  - calculator
+  - sandbox_write_file
+nodes:
+  - id: query_sales
+    type: tool_step
+    tool_name: sql_query
+    tool_args:
+      query: "SELECT region, amount FROM sales"
+  - id: summarize_sales
+    type: llm_step
+    prompt: "Summarize synthetic sales rows into JSON."
+    output_schema:
+      total_sales: float
+      row_count: int
+      summary: str
+  - id: write_report
+    type: tool_step
+    tool_name: sandbox_write_file
+    tool_args:
+      path: "sales_report.md"
+      content: "# Synthetic Sales Report\n\n- Rows: {row_count}\n- Total: {total_sales}\n- Summary: {summary}\n"
+  - id: done
+    type: end
+edges:
+  - source: query_sales
+    target: summarize_sales
+  - source: summarize_sales
+    target: write_report
+  - source: write_report
+    target: done

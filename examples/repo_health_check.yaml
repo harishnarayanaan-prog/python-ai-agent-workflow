@@ -1,0 +1,24 @@
+name: repo_health_check
+version: "1.0"
+entry: read_readme
+allowed_tools:
+  - sandbox_read_file
+nodes:
+  - id: read_readme
+    type: tool_step
+    tool_name: sandbox_read_file
+    tool_args:
+      path: "sample_readme.md"
+  - id: summarize_health
+    type: llm_step
+    prompt: "Assess synthetic repository health (read-only)."
+    output_schema:
+      status: str
+      summary: str
+  - id: done
+    type: end
+edges:
+  - source: read_readme
+    target: summarize_health
+  - source: summarize_health
+    target: done

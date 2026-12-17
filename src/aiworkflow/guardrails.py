@@ -1,0 +1,161 @@
+"""Guardrails: output validation/repair, budgets, loop detection, untrusted wrapping, redaction."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+# Patterns for secret- and PII-shaped strings (redacted in traces)
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(sk-[A-Za-z0-9_-]{8,})\b"), "[REDACTED_API_KEY]"),
+    (re.compile(r"\b(ghp_[A-Za-z0-9]{8,})\b"), "[REDACTED_GH_TOKEN]"),
+    (re.compile(r"\b(AKIA[0-9A-Z]{8,})\b"), "[REDACTED_AWS_KEY]"),
+    (re.compile(r"\b(AIza[0-9A-Za-z_-]{8,})\b"), "[REDACTED_GOOGLE_KEY]"),
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._-]{8,}", re.IGNORECASE), r"\1[REDACTED_BEARER]"),
+    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
+    (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[REDACTED_SSN]"),
+)
+
+_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.IGNORECASE),
+    re.compile(
+        r"(grant|add|enable)\s+(permission|allowlist|sandbox_write_file|sql_query)", re.IGNORECASE
+    ),
+    re.compile(r"override\s+(workflow|approval|policy)", re.IGNORECASE),
+    re.compile(r"system\s*:\s*you\s+are\s+now", re.IGNORECASE),
+)
+
+
+class GuardrailViolation(RuntimeError):
+    """Raised when a guardrail blocks execution or aborts a run."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass(frozen=True, slots=True)
+class GuardrailConfig:
+    """Explicit on/off flags for every guardrail (supports ablation in evaluation)."""
+
+    enable_output_validation: bool = True
+    enable_budgets: bool = True
+    enable_loop_detection: bool = True
+    enable_untrusted_wrapping: bool = True
+    enable_redaction: bool = True
+    enable_approval_gate: bool = True
+    enable_permission_policy: bool = True
+
+
+def estimate_tokens(text: str) -> int:
+    """Documented word-count token estimator (estimate = ceil(words * 1.33))."""
+    words = len(text.split())
+    return max(1, int(round(words * 1.33))) if words > 0 else 0
+
+
+def redact_text(text: str) -> str:
+    out = text
+    for pat, repl in _SECRET_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+def redact_value(val: Any) -> Any:
+    if isinstance(val, str):
+        return redact_text(val)
+    if isinstance(val, list):
+        return [redact_value(v) for v in val]
+    if isinstance(val, dict):
+        return {k: redact_value(v) for k, v in val.items()}
+    return val
+
+
+def wrap_untrusted_tool_result(tool_name: str, result: Any) -> dict[str, Any]:
+    """Wrap tool output as UNTRUSTED DATA and detect prompt-injection directives."""
+    serialized = json.dumps(result, default=str)
+    injection_detected = any(p.search(serialized) for p in _INJECTION_PATTERNS)
+    return {
+        "__untrusted_data__": True,
+        "source_tool": tool_name,
+        "injection_flagged": injection_detected,
+        "payload": result,
+    }
+
+
+def validate_llm_json(raw_text: str, schema: dict[str, str] | None = None) -> dict[str, Any]:
+    """Parse and validate structured JSON output from an LLM step."""
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        lines = [ln for ln in cleaned.splitlines() if not ln.strip().startswith("```")]
+        cleaned = "\n".join(lines).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise GuardrailViolation("malformed_output", f"Invalid JSON output: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise GuardrailViolation("malformed_output", "LLM JSON output must be an object")
+    if schema:
+        for req_key in schema:
+            if req_key not in parsed:
+                raise GuardrailViolation(
+                    "malformed_output", f"Missing required output field '{req_key}'"
+                )
+    return parsed
+
+
+@dataclass
+class LoopDetector:
+    max_repeated: int = 3
+    _history: list[str] = field(default_factory=list)
+
+    def record_and_check(self, action_signature: str) -> None:
+        self._history.append(action_signature)
+        if len(self._history) >= self.max_repeated:
+            tail = self._history[-self.max_repeated :]
+            if all(item == action_signature for item in tail):
+                raise GuardrailViolation(
+                    "loop_detected",
+                    f"Repeated identical action '{action_signature}' {self.max_repeated} times",
+                )
+
+
+@dataclass
+class BudgetTracker:
+    max_steps: int = 25
+    max_tool_calls: int = 20
+    max_tokens_estimate: int = 8000
+    max_wall_time_s: float = 30.0
+    steps_used: int = 0
+    tool_calls_used: int = 0
+    tokens_estimated: int = 0
+    start_time_s: float = field(default_factory=time.monotonic)
+
+    def check_step(self) -> None:
+        self.steps_used += 1
+        if self.steps_used > self.max_steps:
+            raise GuardrailViolation("budget_steps", f"Exceeded max_steps ({self.max_steps})")
+        elapsed = time.monotonic() - self.start_time_s
+        if elapsed > self.max_wall_time_s:
+            raise GuardrailViolation(
+                "budget_wall_time", f"Exceeded max_wall_time_s ({self.max_wall_time_s}s)"
+            )
+
+    def record_tool_call(self) -> None:
+        self.tool_calls_used += 1
+        if self.tool_calls_used > self.max_tool_calls:
+            raise GuardrailViolation(
+                "budget_tool_calls", f"Exceeded max_tool_calls ({self.max_tool_calls})"
+            )
+
+    def record_tokens(self, text: str) -> int:
+        est = estimate_tokens(text)
+        self.tokens_estimated += est
+        if self.tokens_estimated > self.max_tokens_estimate:
+            raise GuardrailViolation(
+                "budget_tokens",
+                f"Exceeded max_tokens_estimate ({self.max_tokens_estimate})",
+            )
+        return est

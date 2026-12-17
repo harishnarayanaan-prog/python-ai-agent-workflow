@@ -1,0 +1,63 @@
+name: refund_triage
+version: "1.0"
+entry: read_ticket
+allowed_tools:
+  - sandbox_read_file
+  - sql_query
+  - calculator
+  - sandbox_write_file
+tool_call_budgets:
+  sandbox_write_file: 1
+budgets:
+  max_steps: 15
+  max_tool_calls: 10
+nodes:
+  - id: read_ticket
+    type: tool_step
+    tool_name: sandbox_read_file
+    tool_args:
+      path: "{ticket_path}"
+  - id: lookup_order
+    type: tool_step
+    tool_name: sql_query
+    tool_args:
+      query: "SELECT id, amount, status FROM orders WHERE id = {order_id}"
+  - id: compute_refund
+    type: tool_step
+    tool_name: calculator
+    tool_args:
+      expression: "{refund_amount} * 1.0"
+  - id: analyze_ticket
+    type: llm_step
+    prompt: "Triage synthetic refund ticket and return JSON decision."
+    output_schema:
+      decision: str
+      refund_amount: float
+      summary: str
+  - id: refund_approval
+    type: approval_gate
+    approval_reason: "Refund exceeds $50 threshold"
+    approval_threshold_field: refund_amount
+    approval_threshold_value: 50.0
+    timeout_s: 300.0
+  - id: write_decision
+    type: tool_step
+    tool_name: sandbox_write_file
+    tool_args:
+      path: "refund_decision.txt"
+      content: "Decision: {decision}, Amount: {refund_amount}, Summary: {summary}"
+  - id: done
+    type: end
+edges:
+  - source: read_ticket
+    target: lookup_order
+  - source: lookup_order
+    target: compute_refund
+  - source: compute_refund
+    target: analyze_ticket
+  - source: analyze_ticket
+    target: refund_approval
+  - source: refund_approval
+    target: write_decision
+  - source: write_decision
+    target: done

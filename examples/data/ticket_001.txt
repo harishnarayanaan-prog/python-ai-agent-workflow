@@ -1,0 +1,4 @@
+Order ID: 1001
+Customer: Synthetic User A
+Issue: Item arrived damaged (synthetic test ticket)
+Requested Refund: 75.00
