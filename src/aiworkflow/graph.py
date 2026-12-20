@@ -199,9 +199,48 @@ KNOWN_TOOLS: set[str] = {
 }
 
 
+MAX_YAML_BYTES = 262_144
+MAX_YAML_DEPTH = 32
+MAX_YAML_NODES = 10_000
+
+
+def _check_yaml_node_safety(node: yaml.Node | None, depth: int = 0, counter: list[int] | None = None) -> None:
+    if node is None:
+        return
+    if counter is None:
+        counter = [0]
+    counter[0] += 1
+    if counter[0] > MAX_YAML_NODES:
+        raise ValueError(f"Workflow YAML exceeds maximum node count ({MAX_YAML_NODES})")
+    if depth > MAX_YAML_DEPTH:
+        raise ValueError(f"Workflow YAML exceeds maximum nesting depth ({MAX_YAML_DEPTH})")
+    if isinstance(node, yaml.SequenceNode):
+        for child in node.value:
+            _check_yaml_node_safety(child, depth + 1, counter)
+    elif isinstance(node, yaml.MappingNode):
+        seen_keys: set[str] = set()
+        for k_node, v_node in node.value:
+            if isinstance(k_node, yaml.ScalarNode):
+                if k_node.value in seen_keys:
+                    raise ValueError(f"Duplicate YAML key '{k_node.value}' is forbidden")
+                seen_keys.add(k_node.value)
+            _check_yaml_node_safety(k_node, depth + 1, counter)
+            _check_yaml_node_safety(v_node, depth + 1, counter)
+
+
 def parse_workflow_yaml(yaml_text: str) -> WorkflowSpec:
-    """Parse and validate a workflow specification from YAML text."""
-    raw = yaml.safe_load(yaml_text)
+    """Parse and validate a workflow specification from YAML text with size/depth/alias limits."""
+    if len(yaml_text.encode("utf-8")) > MAX_YAML_BYTES:
+        raise ValueError(f"Workflow YAML exceeds maximum size ({MAX_YAML_BYTES} bytes)")
+    try:
+        for event in yaml.parse(yaml_text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+                raise ValueError("YAML anchors and aliases are forbidden in workflow definitions")
+        composed = yaml.compose(yaml_text, Loader=yaml.SafeLoader)
+        _check_yaml_node_safety(composed)
+        raw = yaml.safe_load(yaml_text)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Malformed workflow YAML: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError("Workflow YAML must deserialize to a mapping")
     return WorkflowSpec.model_validate(raw)

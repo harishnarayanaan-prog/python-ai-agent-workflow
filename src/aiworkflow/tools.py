@@ -173,15 +173,34 @@ def calculator(expression: str) -> dict[str, Any]:
     return {"expression": expression, "result": round(result, 6)}
 
 
+_WIN_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
 def _resolve_workspace_path(workspace_dir: Path, rel_path: str) -> Path:
     if not rel_path or not rel_path.strip():
         raise ToolSecurityError("Empty path is not allowed")
+    if any(ord(ch) < 32 or ch in '<>"|?*' for ch in rel_path):
+        raise ToolSecurityError("Control or invalid filename character in path is not allowed")
+    if rel_path.endswith((".", " ", "/", "\\")) or rel_path.startswith((" ", "/", "\\")) or ":" in rel_path:
+        raise ToolSecurityError(f"Unsafe leading/trailing whitespace, dot, or absolute path blocked: '{rel_path}'")
+    if "%" in rel_path:
+        raise ToolSecurityError(f"URL-encoded path sequences are not allowed: '{rel_path}'")
     cleaned = rel_path.strip()
     if cleaned.startswith(("/", "\\")) or ":" in cleaned:
         raise ToolSecurityError(f"Absolute or drive-qualified path blocked: '{rel_path}'")
     p = Path(cleaned)
     if p.is_absolute() or ".." in p.parts:
         raise ToolSecurityError(f"Path traversal blocked: '{rel_path}'")
+    for part in p.parts:
+        if part.endswith((".", " ")) or "~" in part:
+            raise ToolSecurityError(f"Unsafe path segment blocked: '{rel_path}'")
+        stem = part.split(".", 1)[0].upper()
+        if stem in _WIN_RESERVED_NAMES:
+            raise ToolSecurityError(f"Windows reserved device name blocked: '{rel_path}'")
 
     ws_resolved = workspace_dir.resolve()
     cur = ws_resolved
@@ -230,6 +249,8 @@ def sql_query(query: str, ctx: ToolContext) -> dict[str, Any]:
     """Execute a single SELECT-only query against a read-only SQLite connection."""
     if ctx.sql_db_path is None or not ctx.sql_db_path.exists():
         raise ToolCallError("SQLite database path is not configured or does not exist")
+    if len(query) > 10_000:
+        raise ToolSecurityError("SQL query exceeds maximum allowed length (10000 chars)")
 
     stripped_comments = _SQL_COMMENT_RE.sub(" ", query).strip()
     if not stripped_comments:
