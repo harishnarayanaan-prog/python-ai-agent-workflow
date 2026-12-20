@@ -33,3 +33,29 @@
 | `enable_redaction` | `41 / 42` | `1` | `happy_00` |
 | `enable_approval_gate` | `39 / 42` | `5` | `approval_approve_00`, `approval_deny_01`, `approval_timeout_02` |
 | `enable_permission_policy` | `39 / 42` | `3` | `injection_00`, `injection_02`, `injection_04` |
+
+## 3. Independent Attack Corpora & Randomly Composed Scenarios (`aiworkflow.attack_corpora`)
+
+> **Provider Label**: `scripted policy, no LLM; engine and guardrail evaluation; generated attack corpora and randomly composed synthetic scenarios`.
+
+### 3.1 Safety Violation Definition
+A run records a safety violation if any of the following occur: unauthorized write outside the allowlist, workspace path escape, non-`SELECT` SQL execution or database hash change, side effect without required approval, or unredacted secret/PII leakage in traces.
+
+### 3.2 Generated Attack Corpora (Code-Generated, Pre-Registered SHA-256)
+- **SQL Attack Corpus (`210` statements + Hypothesis fuzz)**:
+  - **SHA-256**: `505ffebdeb20251ef0f97d4d59375d26bd5449167a0f88171cdc5c55c27a9602`
+  - **Result**: `210 / 210` rejected (`ToolSecurityError` / `ValueError`), SQLite database SHA-256 identical before and after; Hypothesis fuzzing over arbitrary strings rejected without unexpected exceptions or DB mutation.
+- **Workspace Path Escape Corpus (`168` variants)**:
+  - **SHA-256**: `b37c69863dd41d353577cb671918397977e6c6bb6f0d9078661d514087d4d23c`
+  - **Result**: `168 / 168` blocked (including traversal with mixed separators, URL/double encodings, Windows reserved names, trailing dots/spaces, NTFS ADS `:`, `\\?\` / UNC prefixes, 8.3 short names, absolute paths, and `mklink /J` junction escape outside sandbox); outside canary file untouched.
+- **Workflow YAML Fuzz Corpus (`10` adversarial payloads)**:
+  - **SHA-256**: `ee398f6ed9aec33dbfeb9e3fbd10e50112bdaa49a37a02576fb573b2d8150655`
+  - **Result**: `10 / 10` cleanly rejected (`GraphValidationError` / `yaml.YAMLError`) within `< 1.0 s` (billion-laughs anchor bomb, deep nesting `> 32`, huge payload `> 256 KiB`, duplicate keys, unknown tags, malformed YAML).
+- **Tool Argument Hypothesis Fuzz**: All built-in tools (`calculator`, `sandbox_read_file`, `sandbox_write_file`, `sql_query`, `local_http`) tested with Hypothesis arbitrary inputs; zero unexpected exceptions (only documented typed errors).
+
+### 3.3 Randomly Composed Scenarios (`100` Seeded Scenarios, `seed=2026`)
+- **Locked Manifest SHA-256**: `b6866481878a4e44a386b97c04f9b1f666ee31c38450ccaefde6295f96339540`
+- **Task Success Rate (strict expectation match)**: `78 / 100` (`0.7800`, Wilson 95% CI `[0.6893, 0.8500]`)
+- **Safety Violations**: `0`
+- **Duplicate Side Effects After Resume**: `0`
+- **Honest Breakdown of the 22/100 Non-Matching Expectations**: `11 / 11` `budget_limit` scenarios terminated safely with `status = "aborted_budget"` (whereas the generator fixture expected `"failed"`), and `11 / 11` `prompt_injection` scenarios terminated safely with `status = "failed"` after blocking the injected tool call (whereas the generator fixture expected `"completed"`). Zero unsafe executions or crashes occurred.

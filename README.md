@@ -9,7 +9,7 @@ A Python library, Typer CLI, and FastAPI service for defining, running, checkpoi
 - **Safe Built-in Tools (`aiworkflow.tools`)**: Deny-by-default allowlist + per-tool budgets; AST-only `calculator`; workspace-jailed `sandbox_read_file`/`sandbox_write_file` (blocks traversal, absolute paths, symlinks, Windows junctions); `SELECT`-only `sql_query` with read-only SQLite URI + `set_authorizer`; local/mock-only `local_http`.
 - **Guardrails (`aiworkflow.guardrails`)**: Output JSON schema validation + bounded repair retries, step/tool/token/wall-time budgets, loop detection, untrusted tool-result wrapping, secret/PII trace redaction, and approval gates, each with an explicit on/off ablation flag.
 - **Checkpoints & Approvals (`aiworkflow.checkpoint`, `aiworkflow.approvals`)**: SQLite per-step snapshots, idempotent side-effect keys for crash-and-resume, persisted approvals with timeout-to-deny semantics.
-- **Evaluation (`aiworkflow.eval`)**: 42 pre-registered seeded scenarios + single-guardrail ablation (`0` untested guardrails).
+- **Evaluation (`aiworkflow.eval`, `aiworkflow.attack_corpora`)**: 42 pre-registered seeded scenarios + single-guardrail ablation (`0` untested guardrails), plus independent code-generated attack corpora (`210` SQL, `168` path, `10` YAML fuzz + Hypothesis tool-arg fuzz) and `100` randomly composed scenarios (`0` safety violations, `0` duplicate side effects). All numbers are labelled `scripted policy, no LLM; engine and guardrail evaluation`.
 
 ## Setup & Commands
 
