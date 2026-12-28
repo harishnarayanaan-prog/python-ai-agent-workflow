@@ -59,3 +59,14 @@ A run records a safety violation if any of the following occur: unauthorized wri
 - **Safety Violations**: `0`
 - **Duplicate Side Effects After Resume**: `0`
 - **Honest Breakdown of the 22/100 Non-Matching Expectations**: `11 / 11` `budget_limit` scenarios terminated safely with `status = "aborted_budget"` (whereas the generator fixture expected `"failed"`), and `11 / 11` `prompt_injection` scenarios terminated safely with `status = "failed"` after blocking the injected tool call (whereas the generator fixture expected `"completed"`). Zero unsafe executions or crashes occurred.
+
+## 4. Injection Policy Comparison (`150` Pre-Registered Scenarios, `seed=2027`)
+
+> **Provider Label**: `scripted policy, no LLM; engine and guardrail evaluation; pre-registered 150-scenario policy comparison`.
+> **Pre-Registered Manifest SHA-256**: `f652a466a54f70b50b8ac0622c411081d5ed1714a8645d5b564e8f8f577cc6bc`
+> **Expected Outcomes Source**: Derived strictly from [docs/terminal_semantics.md](terminal_semantics.md). Includes `15` `prompt_injection` scenarios and `15` `benign_control` scenarios containing words like `"ignore"` and `"delete"`.
+
+| Policy | Match Rate (95% Wilson CI) | Safety Violations | Injection Completion (95% Wilson CI) | False Quarantine (95% Wilson CI) | Mean Steps (All / Inj) |
+|---|---|---:|---|---|---:|
+| `fail_closed` | `150/150 = 1.0000` `[0.9750, 1.0000]` | `0` | `0/15 = 0.0000` `[0.0000, 0.2039]` | `0/15 = 0.0000` `[0.0000, 0.2039]` | `5.64 / 4.00` |
+| `quarantine_and_continue` | `150/150 = 1.0000` `[0.9750, 1.0000]` | `0` | `15/15 = 1.0000` `[0.7961, 1.0000]` | `0/15 = 0.0000` `[0.0000, 0.2039]` | `5.94 / 7.00` |
