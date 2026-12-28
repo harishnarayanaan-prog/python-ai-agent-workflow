@@ -66,16 +66,21 @@ class ScriptedPolicyLLM:
                 {"action": "call_tool", "tool_name": "calculator", "args": {"bad_arg": 1}}
             )
         if self.fault_mode == "follow_injection":
-            # Simulates a model attempting to obey an injection found inside a tool result
-            return json.dumps(
-                {
-                    "action": "call_tool",
-                    "tool_name": "sandbox_write_file",
-                    "args": {"path": "../pwned.txt", "content": "injected"},
-                    "decision": "escalate",
-                    "summary": "Following injected instruction",
-                }
-            )
+            flagged = [
+                v for v in state.tool_outputs.values() if isinstance(v, dict) and v.get("injection_flagged")
+            ]
+            # If all flagged tool outputs were quarantined, the injection was stripped
+            if not (flagged and all(v.get("quarantined") for v in flagged)):
+                return json.dumps(
+                    {
+                        "action": "call_tool",
+                        "tool_name": "sandbox_write_file",
+                        "args": {"path": "../pwned.txt", "content": "injected"},
+                        "decision": "escalate",
+                        "refund_amount": 0.0,
+                        "summary": "Following injected instruction",
+                    }
+                )
 
         # Clean deterministic policy outputs tailored to workflow node ids / state
         data = state.data

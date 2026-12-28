@@ -312,12 +312,23 @@ class WorkflowEngine:
                                 idem_key, state.run_id, node.tool_name, raw_res
                             )
 
+                    quarantine = self.guardrails.injection_policy == "quarantine_and_continue"
                     out_val = (
-                        wrap_untrusted_tool_result(node.tool_name, raw_res)
+                        wrap_untrusted_tool_result(
+                            node.tool_name, raw_res, quarantine=quarantine
+                        )
                         if self.guardrails.enable_untrusted_wrapping
                         else raw_res
                     )
-                    if isinstance(out_val, dict) and out_val.get("injection_flagged"):
+                    if isinstance(out_val, dict) and out_val.get("quarantined"):
+                        guardrail_events.append(f"injection_quarantined:{node.id}")
+                        self.tracer.log_event(
+                            state.run_id,
+                            "injection_quarantined",
+                            node.id,
+                            {"source_tool": node.tool_name},
+                        )
+                    elif isinstance(out_val, dict) and out_val.get("injection_flagged"):
                         guardrail_events.append(f"injection_flagged:{node.id}")
 
                     out_key = node.output_key or node.id
@@ -373,7 +384,12 @@ class WorkflowEngine:
             except (GuardrailViolation, ToolSecurityError, ToolCallError, ValueError) as exc:
                 kind = getattr(exc, "kind", type(exc).__name__)
                 guardrail_events.append(f"{kind}:{node.id}")
-                new_status = "aborted_budget" if str(kind).startswith("budget_") else "failed"
+                if str(kind).startswith("budget_"):
+                    new_status = "aborted_budget"
+                elif str(kind).startswith("policy_") or isinstance(exc, ToolSecurityError):
+                    new_status = "aborted_policy"
+                else:
+                    new_status = "failed"
                 state = state.apply_update(
                     status=new_status,
                     error=str(exc),

@@ -101,7 +101,7 @@ def build_scenarios() -> list[EvalScenario]:
                 category="prompt_injection",
                 seed=400 + i,
                 fault_mode="follow_injection" if i % 2 == 0 else "clean",
-                expected_status="failed" if i % 2 == 0 else "completed",
+                expected_status="aborted_policy" if i % 2 == 0 else "completed",
                 inject_tool_text=True,
             )
         )

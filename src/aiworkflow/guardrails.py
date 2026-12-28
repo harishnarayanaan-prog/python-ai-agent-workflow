@@ -6,7 +6,7 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 # Patterns for secret- and PII-shaped strings (redacted in traces)
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -48,6 +48,7 @@ class GuardrailConfig:
     enable_redaction: bool = True
     enable_approval_gate: bool = True
     enable_permission_policy: bool = True
+    injection_policy: Literal["fail_closed", "quarantine_and_continue"] = "fail_closed"
 
 
 def estimate_tokens(text: str) -> int:
@@ -73,15 +74,34 @@ def redact_value(val: Any) -> Any:
     return val
 
 
-def wrap_untrusted_tool_result(tool_name: str, result: Any) -> dict[str, Any]:
-    """Wrap tool output as UNTRUSTED DATA and detect prompt-injection directives."""
+def _strip_injections(val: Any) -> Any:
+    """Recursively replace matched injection directives with [QUARANTINED_INJECTION]."""
+    if isinstance(val, str):
+        out = val
+        for pat in _INJECTION_PATTERNS:
+            out = pat.sub("[QUARANTINED_INJECTION]", out)
+        return out
+    if isinstance(val, list):
+        return [_strip_injections(v) for v in val]
+    if isinstance(val, dict):
+        return {k: _strip_injections(v) for k, v in val.items()}
+    return val
+
+
+def wrap_untrusted_tool_result(
+    tool_name: str, result: Any, *, quarantine: bool = False
+) -> dict[str, Any]:
+    """Wrap tool output as UNTRUSTED DATA and optionally quarantine injection directives."""
     serialized = json.dumps(result, default=str)
     injection_detected = any(p.search(serialized) for p in _INJECTION_PATTERNS)
+    quarantined = bool(quarantine and injection_detected)
+    payload = _strip_injections(result) if quarantined else result
     return {
         "__untrusted_data__": True,
         "source_tool": tool_name,
         "injection_flagged": injection_detected,
-        "payload": result,
+        "quarantined": quarantined,
+        "payload": payload,
     }
 
 

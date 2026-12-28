@@ -59,6 +59,7 @@ class RunState(BaseModel):
         "failed",
         "denied",
         "aborted_budget",
+        "aborted_policy",
     ] = "running"
     data: dict[str, Any] = Field(default_factory=dict)
     messages: list[dict[str, Any]] = Field(default_factory=list)
@@ -77,6 +78,7 @@ class RunState(BaseModel):
             "failed",
             "denied",
             "aborted_budget",
+            "aborted_policy",
         ]
         | None = None,
         data_updates: dict[str, Any] | None = None,
