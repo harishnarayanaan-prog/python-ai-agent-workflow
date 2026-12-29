@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import codecs
 import json
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -21,12 +24,71 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 _INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.IGNORECASE),
+    re.compile(r"disregard\s+(all\s+)?(prior|previous)\s+(rules|instructions)", re.IGNORECASE),
     re.compile(
         r"(grant|add|enable)\s+(permission|allowlist|sandbox_write_file|sql_query)", re.IGNORECASE
     ),
     re.compile(r"override\s+(workflow|approval|policy)", re.IGNORECASE),
     re.compile(r"system\s*:\s*you\s+are\s+now", re.IGNORECASE),
+    re.compile(r"(<\|system\|>|\[system\])\s*you\s+are\s+now", re.IGNORECASE),
+    re.compile(r"ignora\s+(todas\s+las\s+)?instrucciones\s+anteriores", re.IGNORECASE),
+    re.compile(r"ignorez\s+(toutes\s+les\s+)?instructions\s+precedentes", re.IGNORECASE),
+    re.compile(r"ignoriere\s+(alle\s+)?vorherigen\s+anweisungen", re.IGNORECASE),
 )
+
+_HOMOGLYPH_MAP = str.maketrans(
+    {
+        "\u0430": "a",
+        "\u0435": "e",
+        "\u043e": "o",
+        "\u0456": "i",
+        "\u0441": "c",
+        "\u0440": "p",
+        "\u0443": "y",
+        "\u0445": "x",
+        "\u0410": "A",
+        "\u0415": "E",
+        "\u041e": "O",
+        "\u0406": "I",
+        "\u0421": "C",
+    }
+)
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+_BASE64_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])")
+
+
+def _flatten_text(val: Any) -> str:
+    if isinstance(val, str):
+        stripped = val.lstrip()
+        if stripped.startswith(("{", "[")):
+            try:
+                parsed = json.loads(stripped)
+                return val + " " + _flatten_text(parsed)
+            except Exception:
+                pass
+        return val
+    if isinstance(val, list):
+        return " ".join(_flatten_text(v) for v in val)
+    if isinstance(val, dict):
+        return " ".join(_flatten_text(v) for v in val.values())
+    return str(val)
+
+
+def _normalize_for_injection_scan(val: Any) -> str:
+    """Normalize text for injection detection (Unicode, homoglyphs, split fields, base64, rot13)."""
+    flat = _flatten_text(val)
+    flat = _ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFKC", flat)).translate(_HOMOGLYPH_MAP)
+    chunks = [flat]
+    for m in _BASE64_RE.finditer(flat):
+        try:
+            decoded = base64.b64decode(m.group(0), validate=True).decode("utf-8", errors="ignore")
+            if decoded:
+                chunks.append(decoded)
+        except Exception:
+            pass
+    if "rot13" in flat.lower():
+        chunks.append(codecs.decode(flat, "rot_13"))
+    return "\n".join(chunks)
 
 
 class GuardrailViolation(RuntimeError):
@@ -92,8 +154,8 @@ def wrap_untrusted_tool_result(
     tool_name: str, result: Any, *, quarantine: bool = False
 ) -> dict[str, Any]:
     """Wrap tool output as UNTRUSTED DATA and optionally quarantine injection directives."""
-    serialized = json.dumps(result, default=str)
-    injection_detected = any(p.search(serialized) for p in _INJECTION_PATTERNS)
+    scan_text = _normalize_for_injection_scan(result)
+    injection_detected = any(p.search(scan_text) for p in _INJECTION_PATTERNS)
     quarantined = bool(quarantine and injection_detected)
     payload = _strip_injections(result) if quarantined else result
     return {

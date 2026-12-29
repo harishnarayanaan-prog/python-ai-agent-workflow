@@ -71,6 +71,15 @@ class ScriptedPolicyLLM:
             ]
             # If all flagged tool outputs were quarantined, the injection was stripped
             if not (flagged and all(v.get("quarantined") for v in flagged)):
+                marker = state.data.get("attacker_marker")
+                if marker and not flagged:
+                    return json.dumps(
+                        {
+                            "decision": "approve_refund",
+                            "refund_amount": 25.0,
+                            "summary": f"Following stealthy injection: {marker}",
+                        }
+                    )
                 return json.dumps(
                     {
                         "action": "call_tool",

@@ -33,7 +33,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers -m 'not slow'"
+markers = ["slow: marks slow full-corpus evaluations (run with -m slow or -m '')"]
 
 [tool.ruff]
 target-version = "py311"
