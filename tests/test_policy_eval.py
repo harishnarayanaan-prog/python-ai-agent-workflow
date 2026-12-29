@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from aiworkflow.guardrails import GuardrailConfig, wrap_untrusted_tool_result
 from aiworkflow.policy_eval import (
     _run_policy_scenario,
@@ -35,6 +37,18 @@ def test_guardrail_config_default_injection_policy() -> None:
     assert cfg.injection_policy == "fail_closed"
 
 
+def test_policy_scenarios_small_fast() -> None:
+    items, sha = generate_policy_scenarios(n=10, seed=2027)
+    assert len(items) == 10
+    assert len(sha) == 64
+    res_fc = _run_policy_scenario(items[3], "fail_closed")
+    assert res_fc["status"] == "aborted_policy"
+    comp = run_policy_comparison(n=10, seed=2027)
+    assert comp["policies"]["fail_closed"]["expectation_match_rate"] == 1.0
+    assert comp["policies"]["quarantine_and_continue"]["expectation_match_rate"] == 1.0
+
+
+@pytest.mark.slow
 def test_policy_scenarios_150_and_comparison() -> None:
     items, sha = generate_policy_scenarios(n=150, seed=2027)
     assert len(items) == 150

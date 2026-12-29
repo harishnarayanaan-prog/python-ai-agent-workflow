@@ -13,6 +13,8 @@ from aiworkflow.api import create_app
 from aiworkflow.cli import app as cli_app
 from aiworkflow.eval import run_evaluation, scenarios_sha256, wilson_ci
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 
 def test_cli_run_list_trace_and_examples(tmp_path: Path) -> None:
     runner = CliRunner()
@@ -25,7 +27,7 @@ def test_cli_run_list_trace_and_examples(tmp_path: Path) -> None:
         cli_app,
         [
             "run",
-            "examples/repo_health_check.yaml",
+            str(REPO_ROOT / "examples" / "repo_health_check.yaml"),
             "--db-path",
             str(db),
             "--workspace",
@@ -70,7 +72,7 @@ def test_example_sales_report_and_refund_triage(tmp_path: Path) -> None:
         cli_app,
         [
             "run",
-            "examples/sales_report.yaml",
+            str(REPO_ROOT / "examples" / "sales_report.yaml"),
             "--db-path",
             str(db),
             "--workspace",
@@ -86,7 +88,7 @@ def test_example_sales_report_and_refund_triage(tmp_path: Path) -> None:
         cli_app,
         [
             "run",
-            "examples/refund_triage.yaml",
+            str(REPO_ROOT / "examples" / "refund_triage.yaml"),
             "--input",
             '{"ticket_path": "ticket_001.txt", "order_id": 1001, "refund_amount": 75.0}',
             "--db-path",
