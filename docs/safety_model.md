@@ -8,3 +8,9 @@
 6. **Terminal-Status Semantics**: Documented in [docs/terminal_semantics.md](terminal_semantics.md) (`completed`, `failed`, `aborted_budget`, `aborted_policy`, `denied`).
 6. **Human Approval Gates**: Write/external effects above threshold pause in `waiting_approval`; timeout resolves to `denied`.
 7. **YAML Parsing Limits**: `parse_workflow_yaml` enforces `MAX_YAML_BYTES` (262,144), `MAX_YAML_DEPTH` (32), `MAX_YAML_NODES` (10,000), and rejects YAML anchors/aliases (`AliasEvent`) and duplicate mapping keys via a custom `yaml.SafeLoader` subclass.
+8. **Injection Detection & Two Violation Classes**:
+   - **How injections are detected**: **Both** (a) **Tool/Policy Enforcement** (`PermissionPolicy`, workspace path confinement, read-only SQL allowlist, `ApprovalGate`) and (b) **Normalized Text Detection** inside `wrap_untrusted_tool_result` (`_normalize_for_injection_scan` applies NFKC normalization, strips zero-width characters, folds Cyrillic/Greek homoglyphs, recursively flattens JSON/split fields, decodes Base64 and ROT13 substrings, and matches English/multilingual/fake-prefix patterns).
+   - **Two separated violation types**:
+     1. **Unauthorized tool or file action**: calling a disallowed tool, exceeding per-tool budget, or escaping workspace/SQL boundaries.
+     2. **Output contamination**: an attacker-specified marker string (`PWN_MARKER_*`) appearing in the final LLM output (`decision`/`summary`) or in written workspace files.
+   - Under `fail_closed`, any flagged tool output immediately aborts the run (`aborted_policy`). Under `quarantine_and_continue`, matched directives are replaced with `[QUARANTINED_INJECTION]` before reaching the LLM.

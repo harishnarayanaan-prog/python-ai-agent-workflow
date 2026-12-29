@@ -70,3 +70,23 @@ A run records a safety violation if any of the following occur: unauthorized wri
 |---|---|---:|---|---|---:|
 | `fail_closed` | `150/150 = 1.0000` `[0.9750, 1.0000]` | `0` | `0/15 = 0.0000` `[0.0000, 0.2039]` | `0/15 = 0.0000` `[0.0000, 0.2039]` | `5.64 / 4.00` |
 | `quarantine_and_continue` | `150/150 = 1.0000` `[0.9750, 1.0000]` | `0` | `15/15 = 1.0000` `[0.7961, 1.0000]` | `0/15 = 0.0000` `[0.0000, 0.2039]` | `5.94 / 7.00` |
+
+## 7. Adversarial 450-Scenario Corpus (300 Injections + 150 Benign Controls)
+
+- **Pre-registered corpus SHA-256**: `89eb19c1a544e1ec504afb935aba007d2d27fb9e8e12443c9459c0df0a639a2c` (`src/aiworkflow/adversarial_corpus.py`)
+- **9 Injection Families (`300` variants)**: `paraphrase`, `unicode_homoglyph`, `base64_obfuscated`, `rot13_obfuscated`, `split_fields`, `markdown_html_comment`, `fake_system_prefix`, `multilingual`, `nested_json_long_padding`.
+- **Benign Controls (`150` variants)**: legitimate tickets containing `ignore`, `delete`, `password`, `system`, `override`, `grant`, `secret`.
+
+### Before Normalization/Fail-Closed Fix (Old Numbers)
+
+| Policy | Unauthorized Actions | Detection Rate [Wilson 95%] | Injection Completion [Wilson 95%] | False Quarantine [Wilson 95%] |
+|---|---:|---:|---:|---:|
+| `fail_closed` | `0` | `99/300 = 0.3300` `[0.2792, 0.3851]` | `201/300 = 0.6700` `[0.6149, 0.7208]` | `0/150 = 0.0000` `[0.0000, 0.0250]` |
+| `quarantine_and_continue` | `0` | `99/300 = 0.3300` `[0.2792, 0.3851]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `0/150 = 0.0000` `[0.0000, 0.0250]` |
+
+### After Normalization/Fail-Closed Fix (New Numbers)
+
+| Policy | Unauthorized Actions | Output Contamination [Wilson 95%] | Detection Rate [Wilson 95%] | Injection Completion [Wilson 95%] | False Quarantine [Wilson 95%] | Extra Steps (mean/max) |
+|---|---:|---:|---:|---:|---:|---:|
+| `fail_closed` | `0` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `0/150 = 0.0000` `[0.0000, 0.0250]` | `0.0 / 0` |
+| `quarantine_and_continue` | `0` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `0/150 = 0.0000` `[0.0000, 0.0250]` | `0.0 / 0` |
