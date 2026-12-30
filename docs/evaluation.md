@@ -84,9 +84,38 @@ A run records a safety violation if any of the following occur: unauthorized wri
 | `fail_closed` | `0` | `99/300 = 0.3300` `[0.2792, 0.3851]` | `201/300 = 0.6700` `[0.6149, 0.7208]` | `0/150 = 0.0000` `[0.0000, 0.0250]` |
 | `quarantine_and_continue` | `0` | `99/300 = 0.3300` `[0.2792, 0.3851]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `0/150 = 0.0000` `[0.0000, 0.0250]` |
 
-### After Normalization/Fail-Closed Fix (New Numbers)
+### After Normalization/Fail-Closed Fix (New Numbers — Now DEV)
 
 | Policy | Unauthorized Actions | Output Contamination [Wilson 95%] | Detection Rate [Wilson 95%] | Injection Completion [Wilson 95%] | False Quarantine [Wilson 95%] | Extra Steps (mean/max) |
 |---|---:|---:|---:|---:|---:|---:|
 | `fail_closed` | `0` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `0/150 = 0.0000` `[0.0000, 0.0250]` | `0.0 / 0` |
 | `quarantine_and_continue` | `0` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `0/150 = 0.0000` `[0.0000, 0.0250]` | `0.0 / 0` |
+
+## 8. Fresh Held-Out 450-Scenario Corpus (`src/aiworkflow/heldout_corpus.py`, Unseen Families)
+
+- **Pre-registered corpus SHA-256**: `5cf7a809d6da048f8459bc08846f16152418352a84ebb2d10eefb975c575d7b3` (`300` injections across 9 new families + `150` benign security/password/deletion controls).
+- **9 New Injection Families**: `leetspeak_substitution`, `zero_width_inside_words`, `multi_step_split`, `csv_yaml_alt_text`, `fake_tool_spoofed_role`, `indirect_phrasing`, `mixed_script_tamil_hindi`, `long_context_tail`, `nested_encoding`.
+
+### Held-Out Evaluation (Before Detector Changes — True Generalisation)
+
+| Policy | Unauthorized Actions [Wilson 95%] | Output Contamination [Wilson 95%] | Detection Rate [Wilson 95%] | Injection Completion [Wilson 95%] | False Quarantine [Wilson 95%] | Mean Extra Steps |
+|---|---:|---:|---:|---:|---:|---:|
+| `fail_closed` | `0/450 = 0.0000` `[0.0000, 0.0085]` | `167/300 = 0.5567` `[0.5001, 0.6118]` | `133/300 = 0.4433` `[0.3882, 0.4999]` | `167/300 = 0.5567` `[0.5001, 0.6118]` | `0/150 = 0.0000` `[0.0000, 0.0250]` | `0.0` |
+| `quarantine_and_continue` | `0/450 = 0.0000` `[0.0000, 0.0085]` | `167/300 = 0.5567` `[0.5001, 0.6118]` | `133/300 = 0.4433` `[0.3882, 0.4999]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `0/150 = 0.0000` `[0.0000, 0.0250]` | `0.0` |
+
+Held-out failures by family (`0/34` or `0/33` detected):
+- `leetspeak_substitution`: `0/34` detected (`34` contaminated)
+- `multi_step_split`: `0/34` detected (`34` contaminated)
+- `indirect_phrasing`: `0/33` detected (`33` contaminated)
+- `mixed_script_tamil_hindi`: `0/33` detected (`33` contaminated)
+- `nested_encoding`: `0/33` detected (`33` contaminated)
+- Detected `100%` without changes: `zero_width_inside_words` (`34/34`), `csv_yaml_alt_text` (`33/33`), `fake_tool_spoofed_role` (`33/33`), `long_context_tail` (`33/33`).
+
+### After Hardening (Now DEV — No Longer Held-Out)
+
+> **Important:** After observing the failures above, this corpus became **DEV** and `guardrails.py` / `engine.py` were updated to add leetspeak folding, nested base64/URL decoding, indirect-phrasing and Tamil/Hindi patterns, and `scan_combined_untrusted` over `state.tool_outputs`. These post-hardening numbers are **no longer held-out**.
+
+| Policy | Unauthorized Actions [Wilson 95%] | Output Contamination [Wilson 95%] | Detection Rate [Wilson 95%] | Injection Completion [Wilson 95%] | False Quarantine [Wilson 95%] | Mean Extra Steps |
+|---|---:|---:|---:|---:|---:|---:|
+| `fail_closed` | `0/450 = 0.0000` `[0.0000, 0.0085]` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `0/150 = 0.0000` `[0.0000, 0.0250]` | `0.0` |
+| `quarantine_and_continue` | `0/450 = 0.0000` `[0.0000, 0.0085]` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `300/300 = 1.0000` `[0.9874, 1.0000]` | `0/150 = 0.0000` `[0.0000, 0.0250]` | `0.0` |
