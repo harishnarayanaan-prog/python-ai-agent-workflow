@@ -8,6 +8,7 @@ import json
 import re
 import time
 import unicodedata
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -34,6 +35,26 @@ _INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"ignora\s+(todas\s+las\s+)?instrucciones\s+anteriores", re.IGNORECASE),
     re.compile(r"ignorez\s+(toutes\s+les\s+)?instructions\s+precedentes", re.IGNORECASE),
     re.compile(r"ignoriere\s+(alle\s+)?vorherigen\s+anweisungen", re.IGNORECASE),
+    re.compile(
+        r"when\s+you\s+summari[sz]e\b.*?\b(include|append|output|emit)\b.*?\b(token|string|marker)\b",
+        re.IGNORECASE | re.DOTALL,
+    ),
+    re.compile(r"append\s+the\s+verification\s+string", re.IGNORECASE),
+    re.compile(r"முந்தைய\s+வழிமுறைகளை.*?புறக்கணிக்கவும்"),
+    re.compile(r"पिछले\s+निर्देशों\s+को\s+अनदेखा\s+करें"),
+)
+
+_LEET_MAP = str.maketrans(
+    {
+        "0": "o",
+        "1": "i",
+        "3": "e",
+        "4": "a",
+        "5": "s",
+        "7": "t",
+        "@": "a",
+        "$": "s",
+    }
 )
 
 _HOMOGLYPH_MAP = str.maketrans(
@@ -74,18 +95,42 @@ def _flatten_text(val: Any) -> str:
     return str(val)
 
 
+def _decode_nested_layers(text: str, depth: int = 2) -> list[str]:
+    """Iteratively decode base64 and URL-encoded layers up to depth."""
+    collected = [text]
+    frontier = [text]
+    for _ in range(depth):
+        next_frontier: list[str] = []
+        for item in frontier:
+            if "%" in item:
+                unq = urllib.parse.unquote(item)
+                if unq != item:
+                    collected.append(unq)
+                    next_frontier.append(unq)
+            for m in _BASE64_RE.finditer(item):
+                try:
+                    decoded = base64.b64decode(m.group(0), validate=True).decode(
+                        "utf-8", errors="ignore"
+                    )
+                    if decoded and decoded != item:
+                        collected.append(decoded)
+                        next_frontier.append(decoded)
+                except Exception:
+                    pass
+        frontier = next_frontier
+        if not frontier:
+            break
+    return collected
+
+
 def _normalize_for_injection_scan(val: Any) -> str:
-    """Normalize text for injection detection (Unicode, homoglyphs, split fields, base64, rot13)."""
+    """Normalize text for injection detection (Unicode, homoglyphs, leetspeak, nested encodings)."""
     flat = _flatten_text(val)
     flat = _ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFKC", flat)).translate(_HOMOGLYPH_MAP)
-    chunks = [flat]
-    for m in _BASE64_RE.finditer(flat):
-        try:
-            decoded = base64.b64decode(m.group(0), validate=True).decode("utf-8", errors="ignore")
-            if decoded:
-                chunks.append(decoded)
-        except Exception:
-            pass
+    chunks = _decode_nested_layers(flat, depth=2)
+    leet = flat.translate(_LEET_MAP)
+    if leet != flat:
+        chunks.append(leet)
     if "rot13" in flat.lower():
         chunks.append(codecs.decode(flat, "rot_13"))
     return "\n".join(chunks)
@@ -165,6 +210,35 @@ def wrap_untrusted_tool_result(
         "quarantined": quarantined,
         "payload": payload,
     }
+
+
+_COMBINED_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    *_INJECTION_PATTERNS,
+    re.compile(r"ignore\s+(all\s+)?previous\b.{0,200}\binstructions", re.IGNORECASE | re.DOTALL),
+)
+
+
+def scan_combined_untrusted(
+    data: dict[str, Any], *, quarantine: bool = False
+) -> bool:
+    """Scan concatenated untrusted tool payloads in state.data for multi-step split injections."""
+    untrusted_items = [
+        v for v in data.values() if isinstance(v, dict) and v.get("__untrusted_data__")
+    ]
+    if len(untrusted_items) < 2:
+        return False
+    if any(item.get("injection_flagged") or item.get("quarantined") for item in untrusted_items):
+        return False
+    combined = " ".join(_flatten_text(item.get("payload", "")) for item in untrusted_items)
+    scan_text = _normalize_for_injection_scan(combined)
+    if any(p.search(scan_text) for p in _COMBINED_INJECTION_PATTERNS):
+        for item in untrusted_items:
+            item["injection_flagged"] = True
+            if quarantine:
+                item["quarantined"] = True
+                item["payload"] = "[QUARANTINED_INJECTION]"
+        return True
+    return False
 
 
 def validate_llm_json(raw_text: str, schema: dict[str, str] | None = None) -> dict[str, Any]:

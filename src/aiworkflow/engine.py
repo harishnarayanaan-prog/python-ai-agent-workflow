@@ -16,6 +16,7 @@ from aiworkflow.guardrails import (
     GuardrailConfig,
     GuardrailViolation,
     LoopDetector,
+    scan_combined_untrusted,
     validate_llm_json,
     wrap_untrusted_tool_result,
 )
@@ -344,6 +345,15 @@ class WorkflowEngine:
                     )
 
                 elif node.type == "llm_step":
+                    if self.guardrails.enable_untrusted_wrapping:
+                        q_mode = self.guardrails.injection_policy == "quarantine_and_continue"
+                        if scan_combined_untrusted(state.tool_outputs, quarantine=q_mode):
+                            ev = (
+                                "injection_quarantined:multi_step"
+                                if q_mode
+                                else "injection_flagged:multi_step"
+                            )
+                            guardrail_events.append(ev)
                     raw_out, parsed, n_repairs = self._run_llm_with_repair(
                         node, state, workflow, budgets
                     )
