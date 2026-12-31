@@ -64,6 +64,7 @@ class RunState(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
     messages: list[dict[str, Any]] = Field(default_factory=list)
     tool_outputs: dict[str, Any] = Field(default_factory=dict)
+    tainted_keys: dict[str, str] = Field(default_factory=dict)
     node_visits: dict[str, int] = Field(default_factory=dict)
     error: str | None = None
 
@@ -85,6 +86,8 @@ class RunState(BaseModel):
         data_reducers: dict[str, ReducerKind] | None = None,
         new_messages: list[dict[str, Any]] | None = None,
         tool_output: tuple[str, Any] | None = None,
+        taint_updates: dict[str, str] | None = None,
+        clear_taint: list[str] | None = None,
         visited_node: str | None = None,
         error: str | None = None,
         increment_step: bool = True,
@@ -105,6 +108,13 @@ class RunState(BaseModel):
         if tool_output is not None:
             t_outs[tool_output[0]] = deepcopy(tool_output[1])
 
+        tainted = deepcopy(self.tainted_keys)
+        if taint_updates:
+            tainted.update(taint_updates)
+        if clear_taint:
+            for k in clear_taint:
+                tainted.pop(k, None)
+
         visits = dict(self.node_visits)
         if visited_node is not None:
             visits[visited_node] = visits.get(visited_node, 0) + 1
@@ -118,6 +128,7 @@ class RunState(BaseModel):
             data=new_data,
             messages=msgs,
             tool_outputs=t_outs,
+            tainted_keys=tainted,
             node_visits=visits,
             error=error if error is not None else self.error,
         )

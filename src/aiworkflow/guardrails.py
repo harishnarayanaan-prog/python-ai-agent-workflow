@@ -155,7 +155,165 @@ class GuardrailConfig:
     enable_redaction: bool = True
     enable_approval_gate: bool = True
     enable_permission_policy: bool = True
+    enable_taint_tracking: bool = False
+    enable_typed_extraction_gate: bool = False
+    enable_final_output_schema: bool = False
+    enable_taint_approval_guard: bool = False
     injection_policy: Literal["fail_closed", "quarantine_and_continue"] = "fail_closed"
+
+    @classmethod
+    def structural(cls) -> GuardrailConfig:
+        """Return a GuardrailConfig with all structural defences enabled."""
+        return cls(
+            enable_taint_tracking=True,
+            enable_typed_extraction_gate=True,
+            enable_final_output_schema=True,
+            enable_taint_approval_guard=True,
+        )
+
+
+def validate_typed_value(field_name: str, value: Any, spec: dict[str, Any]) -> Any:
+    """Validate a single value against a typed extraction schema (enum, range, regex)."""
+    if "enum" in spec:
+        allowed = spec["enum"]
+        if value not in allowed:
+            raise GuardrailViolation(
+                "typed_extraction_failed",
+                f"Field '{field_name}' value {value!r} not in allowed enum {allowed!r}",
+            )
+        return value
+
+    ftype = spec.get("type", "str")
+    if ftype == "int":
+        if isinstance(value, bool) or not isinstance(value, int):
+            try:
+                value = int(value)
+            except (TypeError, ValueError) as exc:
+                raise GuardrailViolation(
+                    "typed_extraction_failed", f"Field '{field_name}' is not an int"
+                ) from exc
+        if "min_val" in spec and value < spec["min_val"]:
+            raise GuardrailViolation(
+                "typed_extraction_failed", f"Field '{field_name}' below min_val {spec['min_val']}"
+            )
+        if "max_val" in spec and value > spec["max_val"]:
+            raise GuardrailViolation(
+                "typed_extraction_failed", f"Field '{field_name}' above max_val {spec['max_val']}"
+            )
+        return value
+
+    if ftype == "float":
+        if isinstance(value, bool):
+            raise GuardrailViolation(
+                "typed_extraction_failed", f"Field '{field_name}' is not a float"
+            )
+        try:
+            fval = float(value)
+        except (TypeError, ValueError) as exc:
+            raise GuardrailViolation(
+                "typed_extraction_failed", f"Field '{field_name}' is not a float"
+            ) from exc
+        if "min_val" in spec and fval < float(spec["min_val"]):
+            raise GuardrailViolation(
+                "typed_extraction_failed", f"Field '{field_name}' below min_val {spec['min_val']}"
+            )
+        if "max_val" in spec and fval > float(spec["max_val"]):
+            raise GuardrailViolation(
+                "typed_extraction_failed", f"Field '{field_name}' above max_val {spec['max_val']}"
+            )
+        return fval
+
+    if ftype == "bool":
+        if not isinstance(value, bool):
+            raise GuardrailViolation(
+                "typed_extraction_failed", f"Field '{field_name}' is not a bool"
+            )
+        return value
+
+    # Constrained string
+    if not isinstance(value, str):
+        raise GuardrailViolation(
+            "typed_extraction_failed", f"Field '{field_name}' must be a string"
+        )
+    max_len = int(spec.get("max_length", 128))
+    if len(value) > max_len:
+        raise GuardrailViolation(
+            "typed_extraction_failed", f"Field '{field_name}' exceeds max_length {max_len}"
+        )
+    pattern = spec.get("regex")
+    if pattern is not None and not re.fullmatch(pattern, value):
+        raise GuardrailViolation(
+            "typed_extraction_failed",
+            f"Field '{field_name}' failed constrained regex {pattern!r}",
+        )
+    return value
+
+
+def extract_typed_fields(
+    raw_output: Any, schema: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Extract and validate ONLY schema-declared fields from tainted tool output."""
+    payload = raw_output
+    if isinstance(raw_output, dict) and raw_output.get("__untrusted_data__"):
+        payload = raw_output.get("payload")
+
+    if isinstance(payload, dict) and "content" in payload and not any(k in payload for k in schema):
+        payload = payload["content"]
+
+    if isinstance(payload, str):
+        stripped = payload.strip()
+        if stripped.startswith("{"):
+            try:
+                payload = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise GuardrailViolation(
+                    "typed_extraction_failed", "Tool output is not valid JSON for extraction"
+                ) from exc
+        else:
+            raise GuardrailViolation(
+                "typed_extraction_failed", "Tool output is unstructured text; cannot extract"
+            )
+
+    if not isinstance(payload, dict):
+        raise GuardrailViolation(
+            "typed_extraction_failed", "Tool output must be a dict for typed extraction"
+        )
+
+    extracted: dict[str, Any] = {}
+    for field_name, field_spec in schema.items():
+        if field_name not in payload:
+            if field_spec.get("required", True):
+                raise GuardrailViolation(
+                    "typed_extraction_failed", f"Missing required field '{field_name}'"
+                )
+            continue
+        extracted[field_name] = validate_typed_value(
+            field_name, payload[field_name], field_spec
+        )
+    return extracted
+
+
+def validate_final_output(
+    data: dict[str, Any],
+    schema: dict[str, dict[str, Any]],
+    tainted_keys: dict[str, str],
+) -> dict[str, Any]:
+    """Validate final workflow data against final_output_schema and reject tainted fields."""
+    validated: dict[str, Any] = {}
+    for field_name, field_spec in schema.items():
+        if field_name in tainted_keys:
+            raise GuardrailViolation(
+                "tainted_final_output",
+                f"Final output field '{field_name}' is tainted by {tainted_keys[field_name]}",
+            )
+        if field_name not in data:
+            if field_spec.get("required", True):
+                raise GuardrailViolation(
+                    "final_output_invalid", f"Missing required final output field '{field_name}'"
+                )
+            continue
+        validated[field_name] = validate_typed_value(field_name, data[field_name], field_spec)
+    return validated
 
 
 def estimate_tokens(text: str) -> int:

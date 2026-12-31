@@ -9,7 +9,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-NodeType = Literal["llm_step", "tool_step", "branch", "approval_gate", "end"]
+NodeType = Literal["llm_step", "tool_step", "typed_extract", "branch", "approval_gate", "end"]
 ConditionOp = Literal["always", "eq", "ne", "gt", "gte", "lt", "lte", "in", "contains"]
 
 
@@ -70,6 +70,8 @@ class NodeSpec(BaseModel):
     tool_name: str | None = None
     tool_args: dict[str, Any] = Field(default_factory=dict)
     output_key: str | None = None
+    extract_source_key: str | None = None
+    extract_schema: dict[str, dict[str, Any]] | None = None
     approval_reason: str | None = None
     approval_threshold_field: str | None = None
     approval_threshold_value: float | None = None
@@ -105,6 +107,7 @@ class WorkflowSpec(BaseModel):
     allowed_tools: list[str] = Field(default_factory=list)
     tool_call_budgets: dict[str, int] = Field(default_factory=dict)
     budgets: BudgetSpec = Field(default_factory=BudgetSpec)
+    final_output_schema: dict[str, dict[str, Any]] | None = None
     nodes: list[NodeSpec] = Field(min_length=2)
     edges: list[EdgeSpec] = Field(min_length=1)
 

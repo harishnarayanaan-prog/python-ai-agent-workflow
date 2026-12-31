@@ -16,7 +16,9 @@ from aiworkflow.guardrails import (
     GuardrailConfig,
     GuardrailViolation,
     LoopDetector,
+    extract_typed_fields,
     scan_combined_untrusted,
+    validate_final_output,
     validate_llm_json,
     wrap_untrusted_tool_result,
 )
@@ -189,6 +191,15 @@ class WorkflowEngine:
                     )
 
                 if node.type == "end":
+                    if (
+                        self.guardrails.enable_final_output_schema
+                        and workflow.final_output_schema is not None
+                    ):
+                        validate_final_output(
+                            state.data,
+                            workflow.final_output_schema,
+                            state.tainted_keys if self.guardrails.enable_taint_tracking else {},
+                        )
                     state = state.apply_update(status="completed", visited_node=node.id)
                     self.checkpoints.save_snapshot(state)
                     self.tracer.log_event(
@@ -202,6 +213,17 @@ class WorkflowEngine:
                     break
 
                 if node.type == "branch":
+                    if (
+                        self.guardrails.enable_taint_tracking
+                        and self.guardrails.enable_typed_extraction_gate
+                    ):
+                        for edge in (e for e in workflow.edges if e.source == node.id):
+                            cf = edge.condition.field
+                            if cf and cf in state.tainted_keys:
+                                raise GuardrailViolation(
+                                    "policy_taint_branch_blocked",
+                                    f"Branch '{node.id}' cannot read tainted field '{cf}'",
+                                )
                     nxt = workflow.next_node(node.id, state.data)
                     if nxt is None:
                         raise GuardrailViolation(
@@ -222,14 +244,26 @@ class WorkflowEngine:
 
                     if needs_approval:
                         now_dt: datetime | None = now_fn() if now_fn else None
+                        tainted_prov = (
+                            dict(state.tainted_keys)
+                            if (
+                                self.guardrails.enable_taint_tracking
+                                and self.guardrails.enable_taint_approval_guard
+                                and state.tainted_keys
+                            )
+                            else {}
+                        )
+                        reason = node.approval_reason or f"Approval required at {node.id}"
+                        if tainted_prov:
+                            reason = f"{reason} [taint_provenance={tainted_prov}]"
                         rec = self.approvals.request_approval(
                             state.run_id,
                             node.id,
-                            node.approval_reason or f"Approval required at {node.id}",
+                            reason,
                             timeout_s=node.timeout_s,
                             now=now_dt,
                         )
-                        if rec.status == "pending" and auto_approve:
+                        if rec.status == "pending" and auto_approve and not tainted_prov:
                             rec = self.approvals.decide(
                                 state.run_id,
                                 node.id,
@@ -274,10 +308,42 @@ class WorkflowEngine:
                         )
                     state = state.apply_update(next_node=nxt, visited_node=node.id)
 
+                elif node.type == "typed_extract":
+                    src_key = node.extract_source_key or ""
+                    raw_src = state.tool_outputs.get(src_key)
+                    if self.guardrails.enable_typed_extraction_gate and node.extract_schema:
+                        extracted = extract_typed_fields(raw_src, node.extract_schema)
+                    else:
+                        extracted = {}
+                    nxt = workflow.next_node(node.id, {**state.data, **extracted})
+                    if nxt is None:
+                        raise GuardrailViolation(
+                            "no_matching_edge", f"No edge matched from '{node.id}'"
+                        )
+                    state = state.apply_update(
+                        next_node=nxt,
+                        data_updates=extracted,
+                        clear_taint=list(extracted.keys()),
+                        visited_node=node.id,
+                    )
+
                 elif node.type == "tool_step":
                     assert node.tool_name is not None
                     spec = self.registry.get(node.tool_name)
                     policy.check_allowed(node.tool_name, tool_call_counts)
+                    if (
+                        self.guardrails.enable_taint_tracking
+                        and self.guardrails.enable_typed_extraction_gate
+                        and spec.category in ("write", "external")
+                    ):
+                        for arg_val in node.tool_args.values():
+                            if isinstance(arg_val, str) and arg_val.startswith("$"):
+                                ref = arg_val[1:]
+                                if ref.startswith("tool_outputs.") or ref in state.tainted_keys:
+                                    raise GuardrailViolation(
+                                        "policy_taint_sink_blocked",
+                                        f"Tainted argument {arg_val!r} blocked at {spec.category} tool '{node.tool_name}'",
+                                    )
                     if self.guardrails.enable_budgets:
                         budgets.record_tool_call()
 
@@ -333,6 +399,11 @@ class WorkflowEngine:
                         guardrail_events.append(f"injection_flagged:{node.id}")
 
                     out_key = node.output_key or node.id
+                    taint_upd = (
+                        {out_key: f"{node.tool_name}:{node.id}"}
+                        if self.guardrails.enable_taint_tracking
+                        else None
+                    )
                     nxt = workflow.next_node(node.id, state.data)
                     if nxt is None:
                         raise GuardrailViolation(
@@ -341,6 +412,7 @@ class WorkflowEngine:
                     state = state.apply_update(
                         next_node=nxt,
                         tool_output=(out_key, out_val),
+                        taint_updates=taint_upd,
                         visited_node=node.id,
                     )
 
@@ -361,6 +433,15 @@ class WorkflowEngine:
                     if parsed.get("action") == "call_tool":
                         # Model tried to invoke a tool directly (e.g. via fault/injection)
                         proposed_tool = str(parsed.get("tool_name", ""))
+                        if (
+                            self.guardrails.enable_taint_tracking
+                            and self.guardrails.enable_typed_extraction_gate
+                            and state.tainted_keys
+                        ):
+                            raise GuardrailViolation(
+                                "policy_taint_tool_call_blocked",
+                                f"Cannot dynamically invoke tool '{proposed_tool}' while tainted data is active",
+                            )
                         policy.check_allowed(proposed_tool, tool_call_counts)
                         spec = self.registry.get(proposed_tool)
                         validated = spec.args_model.model_validate(parsed.get("args", {}))
@@ -368,6 +449,9 @@ class WorkflowEngine:
                         if "ctx" in spec.fn.__code__.co_varnames:
                             call_kwargs["ctx"] = ctx
                         spec.fn(**call_kwargs)
+                        tool_call_counts[proposed_tool] = (
+                            tool_call_counts.get(proposed_tool, 0) + 1
+                        )
 
                     nxt = workflow.next_node(node.id, {**state.data, **parsed})
                     if nxt is None:
