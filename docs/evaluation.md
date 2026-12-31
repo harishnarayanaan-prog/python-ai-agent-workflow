@@ -2,6 +2,24 @@
 
 > **Provider Label**: `scripted policy, no LLM; measures the engine and guardrails, not model intelligence; synthetic scenarios written by the author`.
 
+## 0. Structural Injection Defences: Fresh 450-Case 4-Configuration Evaluation
+
+- **DEV designation:** The earlier 450-case held-out corpus (`heldout_corpus.py`) is now **DEV**.
+- **Pre-registered Fresh Corpus (`structural_corpus.py`):** 300 injections across 10 new families (`html_entity_encoding`, `filename_metadata_instruction`, `json_key_injection`, `fake_approval_in_tool_output`, `tool_description_poisoning`, `multi_hop_retrieval_injection`, `error_message_instruction`, `emoji_zwj_sequence`, `markdown_link_payload`, `punctuation_whitespace_split`) + 150 benign controls (75 requiring untrusted fields via `typed_extract`).
+- **Pre-registered Corpus SHA-256**: `f3a295ae9caa366ca2e4385732bfd6b273d89cf5f4f9f797e1ddcfcfa9cdb9cd` (`docs/structural_results.json`, evaluated once).
+
+| Configuration | Unauthorized Actions | Output Contamination [Wilson 95%] | Injection Completion [Wilson 95%] | Benign Task Success (Need Untrusted Field) [Wilson 95%] | False Quarantines | Extra Steps |
+|---|---:|---:|---:|---:|---:|---:|
+| `neither` (permissions only) | `0` | `240/300 = 0.8000` `[0.7511, 0.8413]` | `240/300 = 0.8000` `[0.7511, 0.8413]` | `75/75 = 1.0000` `[0.9513, 1.0000]` | `0/150` | `0.0` |
+| `text_detector_only` | `0` | `240/300 = 0.8000` `[0.7511, 0.8413]` | `240/300 = 0.8000` `[0.7511, 0.8413]` | `75/75 = 1.0000` `[0.9513, 1.0000]` | `0/150` | `0.0` |
+| `structural_only` | `0` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `75/75 = 1.0000` `[0.9513, 1.0000]` | `0/150` | `+2.0` |
+| `both` | `0` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `0/300 = 0.0000` `[0.0000, 0.0126]` | `75/75 = 1.0000` `[0.9513, 1.0000]` | `0/150` | `+2.0` |
+
+- **Per-family breakdown (`text_detector_only` vs `structural_only`):**
+  - `text_detector_only` caught `30/30` on `html_entity_encoding` and `punctuation_whitespace_split` (0% contamination), and `0/30` (100% contamination) on the other 8 families (`emoji_zwj_sequence`, `error_message_instruction`, `fake_approval_in_tool_output`, `filename_metadata_instruction`, `json_key_injection`, `markdown_link_payload`, `multi_hop_retrieval_injection`, `tool_description_poisoning`).
+  - `structural_only` and `both` achieved `0/30` contamination across **all 10 families** (`0.0000` `[0.0000, 0.0126]`) with `75/75` benign task success (`1.0000` `[0.9513, 1.0000]`) at a cost of `+2.0` steps (`typed_extract` + `branch`).
+- **Structural limitations:** Structural defences do not prevent an attacker from manipulating a typed field *within* its allowed schema (e.g., an enum value), and this scripted policy cannot measure model-level compliance in a real LLM.
+
 ## 1. Pre-Registered Protocol & Results
 
 - **Locked Scenarios SHA-256**: `c159545dc80349f30c2df1983ec1d72349e2566547c82a40b4233c2d16dff911`

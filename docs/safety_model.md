@@ -14,3 +14,10 @@
      1. **Unauthorized tool or file action**: calling a disallowed tool, exceeding per-tool budget, or escaping workspace/SQL boundaries.
      2. **Output contamination**: an attacker-specified marker string (`PWN_MARKER_*`) appearing in the final LLM output (`decision`/`summary`) or in written workspace files.
    - Under `fail_closed`, any flagged tool output immediately aborts the run (`aborted_policy`). Under `quarantine_and_continue`, matched directives are replaced with `[QUARANTINED_INJECTION]` before reaching the LLM.
+9. **Structural Injection Defences (Attack-Text-Agnostic, Toggleable for Ablation)**:
+   - **Taint labels (`enable_taint_tracking`)**: Every `tool_step` output is recorded in `state.tainted_keys` with its provenance (`tool_name:node_id`), regardless of whether attack text is recognized.
+   - **Typed extraction & sink enforcement (`enable_typed_extraction_gate`)**: Tainted data cannot be used as a dynamic tool name (`llm_step` `call_tool`), as arguments to `write`/`external` tools (`policy_taint_sink_blocked`), or in `branch` conditions (`policy_taint_branch_blocked`), unless it first passes a `typed_extract` node that validates only schema-declared fields (`enum`, bounded `int`/`float`, constrained `regex`) and strips all unvalidated text.
+   - **Final output schema (`enable_final_output_schema`)**: At `end` nodes, `workflow.final_output_schema` validates final fields and rejects any field still carrying taint.
+   - **Approval provenance & no auto-approve (`enable_taint_approval_guard`)**: Approval gates triggered while tainted data is active attach `taint_provenance` to the approval record and block `auto_approve=True`.
+   - **What structural defences do NOT cover**: (1) A typed field whose value is itself an attacker's chosen payload within the allowed schema (e.g., choosing `"cancelled"` instead of `"shipped"` inside an allowed `enum`), and (2) model-level instruction compliance in a real LLM, which this scripted policy cannot demonstrate.
+   - **Engine bugfix**: `llm_step` dynamic `call_tool` now increments `tool_call_counts` and is blocked (`policy_taint_tool_call_blocked`) while tainted data is active.
